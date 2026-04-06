@@ -34,10 +34,28 @@ interface ConfigCacheFile {
 // Valid keys for disabled MCP arrays in config files
 type DisabledMcpKey = 'disabledMcpServers' | 'disabledMcpjsonServers';
 
+// SECURITY FIX (LOW/CWE-400): Cap config file reads to 1MB to prevent DoS
+// from maliciously large or pathologically deep JSON config files.
+const MAX_CONFIG_FILE_BYTES = 1 * 1024 * 1024;
+
+function safeReadConfig(filePath: string): string | null {
+  try {
+    const stat = fs.statSync(filePath);
+    if (stat.size > MAX_CONFIG_FILE_BYTES) {
+      debug(`Config file too large (${stat.size} bytes), skipping: ${filePath}`);
+      return null;
+    }
+    return fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
 function getMcpServerNames(filePath: string): Set<string> {
   if (!fs.existsSync(filePath)) return new Set();
   try {
-    const content = fs.readFileSync(filePath, 'utf8');
+    const content = safeReadConfig(filePath);
+    if (!content) return new Set();
     const config = JSON.parse(content);
     if (config.mcpServers && typeof config.mcpServers === 'object') {
       return new Set(Object.keys(config.mcpServers));
@@ -51,7 +69,8 @@ function getMcpServerNames(filePath: string): Set<string> {
 function getDisabledMcpServers(filePath: string, key: DisabledMcpKey): Set<string> {
   if (!fs.existsSync(filePath)) return new Set();
   try {
-    const content = fs.readFileSync(filePath, 'utf8');
+    const content = safeReadConfig(filePath);
+    if (!content) return new Set();
     const config = JSON.parse(content);
     if (Array.isArray(config[key])) {
       const validNames = config[key].filter((s: unknown) => typeof s === 'string');
@@ -80,7 +99,8 @@ function countMcpServersInFile(filePath: string, excludeFrom?: string): number {
 function countHooksInFile(filePath: string): number {
   if (!fs.existsSync(filePath)) return 0;
   try {
-    const content = fs.readFileSync(filePath, 'utf8');
+    const content = safeReadConfig(filePath);
+    if (!content) return 0;
     const config = JSON.parse(content);
     if (config.hooks && typeof config.hooks === 'object') {
       return Object.keys(config.hooks).length;
@@ -94,7 +114,8 @@ function countHooksInFile(filePath: string): number {
 function readStringSetting(filePath: string, key: string): string | undefined {
   if (!fs.existsSync(filePath)) return undefined;
   try {
-    const content = fs.readFileSync(filePath, 'utf8');
+    const content = safeReadConfig(filePath);
+    if (!content) return undefined;
     const config = JSON.parse(content);
     if (typeof config[key] === 'string') {
       const value = config[key].trim();

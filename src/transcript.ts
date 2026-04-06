@@ -177,6 +177,10 @@ function writeTranscriptCache(transcriptPath: string, state: TranscriptFileState
   }
 }
 
+// SECURITY FIX (MEDIUM/CWE-400): Cap transcript size to prevent DoS from
+// unexpectedly large files. 50MB is generous for any real session log.
+const MAX_TRANSCRIPT_BYTES = 50 * 1024 * 1024;
+
 export async function parseTranscript(transcriptPath: string): Promise<TranscriptData> {
   const result: TranscriptData = {
     tools: [],
@@ -188,8 +192,21 @@ export async function parseTranscript(transcriptPath: string): Promise<Transcrip
     return result;
   }
 
+  // SECURITY FIX (MEDIUM/CWE-22): Ensure transcript path resolves inside the
+  // user's home directory — prevents reading arbitrary files if stdin is spoofed.
+  const homeDir = os.homedir();
+  const resolvedPath = path.resolve(transcriptPath);
+  if (!resolvedPath.startsWith(homeDir + path.sep) && !resolvedPath.startsWith(homeDir + '/')) {
+    return result;
+  }
+
   const transcriptState = readTranscriptFileState(transcriptPath);
   if (!transcriptState) {
+    return result;
+  }
+
+  // Enforce size cap
+  if (transcriptState.size > MAX_TRANSCRIPT_BYTES) {
     return result;
   }
 

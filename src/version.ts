@@ -58,11 +58,18 @@ function quoteForCmd(arg: string): string {
     return '""';
   }
 
-  if (!/[\s"&|<>^()]/.test(arg)) {
+  if (!/[\s"&|<>^()%!]/.test(arg)) {
     return arg;
   }
 
-  return `"${arg.replace(/"/g, '""')}"`;
+  // SECURITY FIX (MEDIUM/CWE-78): Original only escaped double quotes,
+  // leaving cmd.exe metacharacters ^, &, |, <, >, (, ), %, ! injectable.
+  // Now we escape all cmd.exe special characters with ^ before quoting.
+  const escaped = arg
+    .replace(/[&|<>^()!]/g, '^$&') // escape cmd metacharacters with ^
+    .replace(/%([^%]*?)%/g, '%^$1%'); // break %VAR% env expansion
+
+  return `"${escaped.replace(/"/g, '""')}"`;
 }
 
 function statResolvedBinary(binaryPath: string): ClaudeBinaryInfo | null {

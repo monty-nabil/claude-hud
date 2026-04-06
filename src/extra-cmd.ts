@@ -1,7 +1,45 @@
-import { exec } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
+
+/**
+ * Naively split a shell command string into [file, ...args].
+ * Handles quoted tokens (single and double quotes) and unquoted tokens.
+ * Shell operators (|, ;, &, $()) are not supported — commands using them
+ * will fail at execFile time rather than being executed as shell syntax.
+ * This is intentional: execFile never spawns a shell, so metacharacters
+ * in the command string are inert.
+ */
+function splitCommand(cmd: string): [string, string[]] | null {
+  const tokens: string[] = [];
+  let current = '';
+  let i = 0;
+  while (i < cmd.length) {
+    const ch = cmd[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      while (i < cmd.length && cmd[i] !== quote) {
+        current += cmd[i++];
+      }
+      i++; // skip closing quote
+    } else if (ch === ' ' || ch === '\t') {
+      if (current.length > 0) {
+        tokens.push(current);
+        current = '';
+      }
+      i++;
+    } else {
+      current += ch;
+      i++;
+    }
+  }
+  if (current.length > 0) tokens.push(current);
+  if (tokens.length === 0) return null;
+  const [file, ...args] = tokens;
+  return [file, args];
+}
 
 const MAX_BUFFER = 10 * 1024; // 10KB - plenty for a label
 const MAX_LABEL_LENGTH = 50;
@@ -72,13 +110,23 @@ export function parseExtraCmdArg(argv: string[] = process.argv): string | null {
  * Execute a command and parse JSON output expecting { label: string }
  * Returns null on any error (timeout, parse failure, missing label)
  *
- * SECURITY NOTE: The cmd parameter is sourced exclusively from CLI arguments
- * (--extra-cmd) typed by the user. Since the user controls their own shell,
- * shell injection is not a concern here - it's intentional user input.
+ * SECURITY FIX (was HIGH/CWE-78): Previously used exec() which spawns a shell
+ * and interprets metacharacters (;, |, $(), backticks). Now uses execFile()
+ * with manual argument splitting — no shell is ever spawned, so shell
+ * injection metacharacters in the command string are inert.
+ *
+ * Note: Commands using shell features (pipes, redirects, env expansion) must
+ * be wrapped explicitly: --extra-cmd='bash -c "cmd1 | cmd2"'
  */
 export async function runExtraCmd(cmd: string, timeout: number = TIMEOUT_MS): Promise<string | null> {
+  const parsed = splitCommand(cmd);
+  if (!parsed) {
+    debug('Warning: --extra-cmd could not be parsed into tokens');
+    return null;
+  }
+  const [file, args] = parsed;
   try {
-    const { stdout } = await execAsync(cmd, {
+    const { stdout } = await execFileAsync(file, args, {
       timeout,
       maxBuffer: MAX_BUFFER,
     });
